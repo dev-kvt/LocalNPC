@@ -1,0 +1,6 @@
+datasets
+huggingface_hub
+onnx
+onnxruntime
+requests
+tqdm
