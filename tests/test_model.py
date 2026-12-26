@@ -7,12 +7,12 @@ import torch.nn as nn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from config.config import GPTconfig as GPTConfig
-from data.tokenizer import BPETokenizer
-from generate import TextGenerator
-from model.blocks import RMSNorm
-from model.gpt import GPT
-from train import build_optimizer, get_lr, split_documents
+from src.config import GPTconfig as GPTConfig
+from src.generate import TextGenerator
+from src.blocks import RMSNorm
+from src.model import GPT
+from src.tokenizer import BPETokenizer
+from src.train import build_optimizer, get_lr, split_documents
 
 def test_shapes():
     cfg = GPTConfig(vocab_size=65, context_len=32, d_model=64, n_heads=4, n_layers=2)

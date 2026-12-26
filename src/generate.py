@@ -2,17 +2,20 @@ import argparse
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import sys
 from threading import Lock
 from urllib.parse import urlparse
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
 import torch
 
-from config.config import GPTconfig as GPTConfig
-from data.tokenizer import BPETokenizer
-from model.gpt import GPT
+from src.config import GPTconfig as GPTConfig
+from src.model import GPT
+from src.tokenizer import BPETokenizer
 
 
-PROJECT_DIR = Path(__file__).resolve().parent
+PROJECT_DIR = Path(__file__).resolve().parent.parent
 MAX_PROMPT_LENGTH = 4096
 MAX_NEW_TOKENS = 512
 

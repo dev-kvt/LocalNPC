@@ -4,13 +4,16 @@ import math
 from pathlib import Path
 import random
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch
 
-from config.config import GPTconfig as GPTConfig
-from data.dataset import TextDataset
-from data.tokenizer import BPETokenizer
-from model.gpt import GPT
+from src.config import GPTconfig as GPTConfig
+from src.dataset import TextDataset
+from src.model import GPT
+from src.tokenizer import BPETokenizer
 
 
 _TAG_RE = re.compile(r"<\|[a-zA-Z0-9_:-]+\|>")
@@ -118,7 +121,7 @@ def train(args: argparse.Namespace | None = None):
         args = parse_args([])
 
     device = get_device()
-    project_dir = Path(__file__).resolve().parent
+    project_dir = Path(__file__).resolve().parent.parent
     input_path = args.input if args.input.is_absolute() else project_dir / args.input
     out_path = args.out if args.out.is_absolute() else project_dir / args.out
 

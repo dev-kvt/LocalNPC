@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LocalNPC — 2D Roguelike Tavern &amp; Dungeon Demo</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left / Main Game Viewport -->
+    <section class="game-stage">
+      <div class="canvas-wrap">
+        <canvas id="game-canvas" width="640" height="480"></canvas>
+
+        <!-- 1. NPC Dialogue Box Overlay -->
+        <div id="overlay-dialogue" class="overlay-dialogue hidden" role="dialog" aria-label="NPC Dialogue">
+          <div class="dialogue-head">
+            <div class="dialogue-speaker">
+              <span id="dlg-name">NPC</span>
+              <span id="dlg-mood" class="mood-tag">grumpy</span>
+            </div>
+            <div class="overlay-actions">
+              <button id="dlg-reroll" type="button" class="btn-sm">Re-roll</button>
+              <button id="dlg-close" type="button" class="btn-sm">Close</button>
+            </div>
+          </div>
+          <div id="dlg-text" class="dialogue-text"></div>
+        </div>
+
+        <!-- 2. Item Inspect Tooltip Card Overlay -->
+        <div id="overlay-tooltip" class="overlay-tooltip hidden" data-mood="cursed" role="dialog" aria-label="Item Inspect">
+          <div class="tooltip-head">
+            <span id="tip-name" class="tooltip-title">Iron Loot Chest</span>
+            <span id="tip-mood" class="mood-tag">cursed</span>
+          </div>
+          <div id="tip-text" class="tooltip-body"></div>
+          <div class="tooltip-foot">
+            <span class="mood-tag">&lt;|type:item|&gt;</span>
+            <div class="overlay-actions">
+              <button id="tip-reroll" type="button" class="btn-sm">Re-roll</button>
+              <button id="tip-close" type="button" class="btn-sm">Close</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 3. Ancient Obelisk Codex Modal -->
+        <div id="overlay-codex" class="overlay-codex hidden" role="dialog" aria-label="Ancient Obelisk Lore">
+          <div class="codex-head">
+            <span id="codex-name" class="codex-title">Ancient Obelisk // Inscription</span>
+            <span id="codex-mood" class="mood-tag">mysterious</span>
+          </div>
+          <div id="codex-text" class="codex-body"></div>
+          <div class="codex-foot">
+            <span>&lt;|type:lore|&gt;</span>
+            <div class="overlay-actions">
+              <button id="codex-reroll" type="button" class="btn-sm">Re-roll</button>
+              <button id="codex-close" type="button" class="btn-sm">Close</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="controls-bar">
+        <span><kbd>WASD</kbd> / <kbd>Arrows</kbd> Move &middot; <kbd>Click</kbd> Walk or Interact</span>
+        <span><kbd>E</kbd> Interact &middot; <kbd>Esc</kbd> Close</span>
+      </div>
+    </section>
+
+    <!-- Right Engineering Telemetry Sidebar -->
+    <aside class="telemetry-sidebar">
+      <div class="side-section">
+        <div class="status-row">
+          <span class="side-title">Engine Status</span>
+          <span id="model-status" class="status-badge busy">LOADING</span>
+        </div>
+        <div class="spec-pills">
+          <span class="spec-pill">13.45 MB INT8</span>
+          <span class="spec-pill">100% Local WASM</span>
+          <span class="spec-pill">0 API Calls</span>
+        </div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-title">Mood Override</div>
+        <div class="mood-grid" id="mood-grid">
+          <button type="button" class="mood-btn active" data-mood="auto">Auto (Per-Entity)</button>
+          <button type="button" class="mood-btn" data-mood="grumpy">grumpy</button>
+          <button type="button" class="mood-btn" data-mood="friendly">friendly</button>
+          <button type="button" class="mood-btn" data-mood="mysterious">mysterious</button>
+          <button type="button" class="mood-btn" data-mood="cursed">cursed</button>
+          <button type="button" class="mood-btn" data-mood="heroic">heroic</button>
+        </div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-title">Sampling Controls</div>
+        <div class="slider-row">
+          <label for="temp-slider">temperature</label>
+          <input id="temp-slider" type="range" min="0.2" max="1.2" step="0.05" value="0.65" />
+          <span id="temp-val">0.65</span>
+        </div>
+        <div class="slider-row">
+          <label for="topk-slider">top_k</label>
+          <input id="topk-slider" type="range" min="5" max="100" step="1" value="30" />
+          <span id="topk-val">30</span>
+        </div>
+      </div>
+
+      <div class="side-section">
+        <div class="side-title">Live Telemetry</div>
+        <div class="prompt-box" id="tel-prompt">prompt: --</div>
+        <div class="tel-grid">
+          <div class="tel-box">
+            <div class="tel-k">Speed</div>
+            <div class="tel-v" id="tel-speed">-- ms/tok</div>
+          </div>
+          <div class="tel-box">
+            <div class="tel-k">Tokens</div>
+            <div class="tel-v" id="tel-tokens">--</div>
+          </div>
+          <div class="tel-box">
+            <div class="tel-k">Latency</div>
+            <div class="tel-v" id="tel-latency">-- ms</div>
+          </div>
+          <div class="tel-box">
+            <div class="tel-k">Stop Reason</div>
+            <div class="tel-v" id="tel-stop">--</div>
+          </div>
+        </div>
+        <div class="tel-box">
+          <div class="tel-k">Cold-Load Time</div>
+          <div class="tel-v" id="tel-load">-- ms</div>
+        </div>
+      </div>
+
+      <div class="side-section token-stream-section">
+        <div class="status-row">
+          <span class="side-title">Live Token Stream</span>
+          <span class="spec-pill" id="stream-count">0 tok</span>
+        </div>
+        <div id="token-stream" class="token-stream" aria-live="polite">
+          <span class="stream-placeholder">Interact with an entity to watch tokens stream...</span>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.1/dist/ort.min.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

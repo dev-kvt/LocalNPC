@@ -14,10 +14,10 @@ cd decoder-gpt
 pip install -r requirements.txt
 
 # 1. Build Stage 1 + Stage 2 datasets (pass --synthetic-jsonl if you have custom game JSONL)
-python prepare_data.py --out-dir data
+python src/prepare_data.py --out-dir data
 
 # 2. Pretrain Stage 1 (constant LR, 4096 vocab, auto-detected <|...|> tags)
-python train.py \
+python src/train.py \
   --input data/stage1_foundation.txt \
   --out ckpt_stage1.pt \
   --vocab-size 4096 \
@@ -58,7 +58,7 @@ hf_hub_download('<your-hf-user>/decoder-gpt-game', 'stage2_tagged_game.txt', loc
 "
 
 # Fine-tune Stage 2 with fresh optimizer & cosine decay
-!python train.py \
+!python src/train.py \
   --input data/stage2_tagged_game.txt \
   --resume ckpt_stage1.pt \
   --finetune \
@@ -82,10 +82,10 @@ Download `/kaggle/working/ckpt.pt` (or upload it back to Hugging Face Hub).
 pip install -r requirements.txt
 
 # 1. Measure stop-token rate, 4-gram repetition, CPU latency, and inspect 10 samples
-python eval_model.py --ckpt ckpt.pt --num-prompts 120
+python src/eval_model.py --ckpt ckpt.pt --num-prompts 120
 
 # 2. Export FP32 ONNX + INT8 quantized ONNX (~12 MB) + tokenizer.json
-python export_onnx.py \
+python src/export_onnx.py \
   --checkpoint ckpt.pt \
   --onnx-out export/model.onnx \
   --tokenizer-out export/tokenizer.json \

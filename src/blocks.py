@@ -1,6 +1,6 @@
 import torch
 import torch.nn as nn
-from model.attention import CausalSelfAttention, KVCache
+from src.attention import CausalSelfAttention, KVCache
 
 
 class RMSNorm(nn.Module):

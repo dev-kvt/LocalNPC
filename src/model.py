@@ -3,8 +3,8 @@ import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from model.attention import KVCache
-from model.blocks import RMSNorm, TransformerBlock
+from src.attention import KVCache
+from src.blocks import RMSNorm, TransformerBlock
 
 class GPT(nn.Module):
     def __init__(self , cfg):

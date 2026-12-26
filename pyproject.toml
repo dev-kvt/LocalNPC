@@ -1,10 +1,12 @@
 [project]
-name = "decoder-gpt"
+name = "localnpc"
 version = "0.1.0"
-description = "A small decoder-only GPT implementation"
+description = "11M-parameter GPT-2 style decoder-only Transformer quantized to INT8 ONNX for offline in-browser RPG text generation"
 requires-python = ">=3.10"
 dependencies = [
     "numpy",
+    "onnx",
+    "onnxruntime",
     "torch",
 ]
 

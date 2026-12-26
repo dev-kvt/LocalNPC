@@ -2,7 +2,9 @@
 __pycache__/
 *.py[cod]
 *.pt
-data/stage1_foundation.txt
-data/stage2_tagged_game.txt
+*.pth
+model.onnx
 export/
+data/
 .DS_Store
+*.zip
