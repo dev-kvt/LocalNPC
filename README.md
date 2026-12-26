@@ -4,8 +4,9 @@ An 11M-parameter GPT-2 style decoder-only Transformer trained from scratch in Py
 
 ## Playable Demo
 
-- **Live Demo:** `[Live Demo URL]`
-- **Preview:** `[demo.gif]`
+- **Live Demo (Cloudflare):** https://localnpc-demo.dvnsh-work.workers.dev
+- **Hugging Face Space:** https://huggingface.co/spaces/devkvt2304/localnpc-demo
+- **Hugging Face Model:** https://huggingface.co/devkvt2304/localnpc-11m-onnx
 
 Run the 2D tavern/dungeon demo locally:
 
