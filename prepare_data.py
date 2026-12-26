@@ -1,4 +1,5 @@
 import argparse
+import ast
 import json
 from pathlib import Path
 import random
@@ -106,11 +107,60 @@ def fetch_tinystories(char_budget: int, dry_run: bool) -> list[str]:
     raise RuntimeError("Failed to stream TinyStories from Hugging Face.")
 
 
+def _maybe_literal_eval(val):
+    if isinstance(val, str):
+        stripped = val.strip()
+        if (stripped.startswith("{") and stripped.endswith("}")) or (
+            stripped.startswith("[") and stripped.endswith("]")
+        ):
+            try:
+                return ast.literal_eval(stripped)
+            except (ValueError, SyntaxError):
+                return val
+    return val
+
+
+def _format_light_row(row: dict) -> str:
+    if "dialogue_text" in row and row["dialogue_text"]:
+        return format_doc(str(row["dialogue_text"]), "<|type:npc|>")
+    if "Text" in row and row["Text"]:
+        title = str(row.get("Title", "")).strip()
+        body = f"{title}: {row['Text']}" if title else str(row["Text"])
+        return format_doc(body, "<|type:npc|>")
+
+    parts: list[str] = []
+    setting = _maybe_literal_eval(row.get("setting") or row.get("room") or "")
+    if isinstance(setting, dict):
+        setting = setting.get("description") or setting.get("name") or ""
+    if setting:
+        parts.append(f"Setting: {setting}")
+
+    chars = _maybe_literal_eval(row.get("characters") or "")
+    if isinstance(chars, dict):
+        name = chars.get("self_name", "").strip()
+        persona = chars.get("self_persona", "").strip()
+        if name and persona:
+            parts.append(f"Persona ({name}): {persona}")
+        elif persona:
+            parts.append(f"Persona: {persona}")
+    elif row.get("persona") or row.get("character"):
+        parts.append(f"Persona: {row.get('persona') or row.get('character')}")
+
+    dialogue = _maybe_literal_eval(
+        row.get("dialogue") or row.get("speech") or row.get("text") or row.get("utterance") or ""
+    )
+    if isinstance(dialogue, list):
+        dialogue = " ".join(str(turn).strip() for turn in dialogue if str(turn).strip())
+    if dialogue:
+        parts.append(f"Dialogue: {dialogue}")
+
+    return format_doc(" ".join(parts), "<|type:npc|>")
+
+
 def fetch_light(char_budget: int, dry_run: bool) -> list[str]:
     if char_budget <= 0:
         return []
     try:
-        # pyrefly: ignore[missing-import]
         from datasets import load_dataset
     except ImportError:
         if dry_run:
@@ -120,30 +170,19 @@ def fetch_light(char_budget: int, dry_run: bool) -> list[str]:
             )
         raise
 
-    for name in ("facebook/light_dialog", "light_dialog", "allenai/light_dialog"):
+    candidates = (
+        "dap-exp/light_dialog",
+        "dap-exp/light_dialog_wild",
+        "npc-engine/light-batch-summarize-dialogue",
+        "dprashar/npc_dialogue_rpg_quests",
+    )
+    for name in candidates:
         try:
             ds = load_dataset(name, split="train", streaming=True)
             docs: list[str] = []
             total = 0
             for row in ds:
-                parts: list[str] = []
-                setting = row.get("setting") or row.get("room") or ""
-                if isinstance(setting, dict):
-                    setting = setting.get("description", "")
-                if setting:
-                    parts.append(f"Setting: {setting}")
-
-                persona = row.get("persona") or row.get("character") or ""
-                if persona:
-                    parts.append(f"Persona: {persona}")
-
-                speech = row.get("speech") or row.get("text") or row.get("utterance") or ""
-                if isinstance(speech, list):
-                    speech = " ".join(str(s) for s in speech)
-                if speech:
-                    parts.append(f"Dialogue: {speech}")
-
-                doc = format_doc(" ".join(parts), "<|type:npc|>")
+                doc = _format_light_row(row)
                 if not doc:
                     continue
                 docs.append(doc)
@@ -155,12 +194,8 @@ def fetch_light(char_budget: int, dry_run: bool) -> list[str]:
         except Exception:
             continue
 
-    if dry_run:
-        return _take_until_budget(
-            [format_doc(t, "<|type:npc|>") for t in _DRY_RUN_SAMPLES["light"]],
-            char_budget,
-        )
-    raise RuntimeError("Failed to stream LIGHT dataset from Hugging Face.")
+    print("Warning: Could not stream LIGHT dataset from Hugging Face; skipping LIGHT.")
+    return []
 
 
 def _http_get_json(url: str) -> dict:
