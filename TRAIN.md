@@ -1,19 +1,22 @@
 # Cloud Training & Export Runbook
 
-End-to-end 3-step workflow to prepare datasets, pretrain Stage 1 on **AMD ROCm**, fine-tune Stage 2 on **Kaggle (T4/P100)**, and export a quantized **~12 MB INT8 ONNX** model on **Colab or Local**.
+End-to-end workflow to prepare datasets, pretrain Stage 1, fine-tune Stage 2 (with atomic special tags + completion-only loss masking), evaluate, and export **INT8 ONNX** models (single-graph or split KV-cache).
+
+> **One-notebook Colab option:** upload [notebooks/localnpc_colab.ipynb](notebooks/localnpc_colab.ipynb) to Google Colab, select `Runtime → Change runtime type → GPU`, and run the cells top to bottom.
 
 ---
 
-## Step 1: Prepare Data & Pretrain Stage 1 (AMD Cloud / ROCm)
+## Step 1: Prepare Data & Pretrain Stage 1 (Colab / AMD Cloud / ROCm)
 
-Use the preinstalled ROCm PyTorch environment (do **not** overwrite `torch` from `requirements.txt`).
+Use the preinstalled GPU PyTorch environment (do **not** overwrite `torch` from `requirements.txt`).
 
 ```bash
-git clone https://github.com/<your-username>/decoder-gpt.git
-cd decoder-gpt
+git clone https://github.com/dev-kvt/LocalNPC.git
+cd LocalNPC
 pip install -r requirements.txt
 
-# 1. Build Stage 1 + Stage 2 datasets (pass --synthetic-jsonl if you have custom game JSONL)
+# 1. Build Stage 1 + Stage 2 datasets (pass --synthetic-jsonl for custom structured game JSONL)
+# Record schema: {"type":"npc","genre":"fantasy","role":"blacksmith","mood":"grumpy","text":"...{ITEM}...{PLAYER}..."}
 python src/prepare_data.py --out-dir data
 
 # 2. Pretrain Stage 1 (constant LR, 4096 vocab, auto-detected <|...|> tags)
@@ -28,7 +31,7 @@ python src/train.py \
   --save-every 1000 \
   --auto-special-tokens
 
-# 3. Upload Stage 1 checkpoint (and Stage 2 dataset) to Hugging Face Hub
+# 3. (Optional) Upload Stage 1 checkpoint and Stage 2 dataset to Hugging Face Hub
 huggingface-cli login
 python -c "
 from huggingface_hub import HfApi
@@ -41,57 +44,55 @@ api.upload_file(path_or_fileobj='data/stage2_tagged_game.txt', path_in_repo='sta
 
 ---
 
-## Step 2: Fine-Tune Stage 2 (Kaggle T4 / P100)
+## Step 2: Fine-Tune Stage 2 (Colab / Kaggle T4 / P100)
 
-In a Kaggle Notebook with **Accelerator → GPU P100** (or **T4 x2**) and **Internet → On**:
+`--auto-special-tokens` automatically expands the tokenizer + tied embeddings for any new `<|mood:...|>`, `<|genre:...|>`, or `<|role:...|>`, and `--mask-prompt` applies completion-only `-100` loss masking on leading prompt tags.
 
 ```bash
-!git clone https://github.com/<your-username>/decoder-gpt.git
-%cd decoder-gpt
-!pip install -q -r requirements.txt
-
-# Pull Stage 1 checkpoint and Stage 2 dataset from Hugging Face Hub
-!python -c "
-from huggingface_hub import hf_hub_download
-hf_hub_download('<your-hf-user>/decoder-gpt-game', 'ckpt_stage1.pt', local_dir='.')
-hf_hub_download('<your-hf-user>/decoder-gpt-game', 'stage2_tagged_game.txt', local_dir='data')
-"
-
-# Fine-tune Stage 2 with fresh optimizer & cosine decay
-!python src/train.py \
+python src/train.py \
   --input data/stage2_tagged_game.txt \
   --resume ckpt_stage1.pt \
   --finetune \
-  --out /kaggle/working/ckpt.pt \
+  --out ckpt.pt \
   --lr-schedule cosine \
   --warmup-steps 20 \
   --max-lr 3e-4 \
   --min-lr 1e-5 \
   --max-steps 400 \
   --batch-size 64 \
-  --save-every 100
+  --save-every 100 \
+  --auto-special-tokens \
+  --mask-prompt
 ```
-
-Download `/kaggle/working/ckpt.pt` (or upload it back to Hugging Face Hub).
 
 ---
 
 ## Step 3: Evaluate & Export Quantized INT8 ONNX (Colab or Local)
 
 ```bash
-pip install -r requirements.txt
+# 1. Measure stop rate, punctuation rate, 4-gram rep, leaked tags, diversity, atomic tag check & perplexity
+python src/eval_model.py \
+  --ckpt ckpt.pt \
+  --num-prompts 120 \
+  --temperature 0.65 \
+  --top-k 30 \
+  --repetition-penalty 1.15 \
+  --dataset data/stage2_tagged_game.txt \
+  --json-out export/eval_report.json
 
-# 1. Measure stop-token rate, 4-gram repetition, CPU latency, and inspect 10 samples
-python src/eval_model.py --ckpt ckpt.pt --num-prompts 120
-
-# 2. Export FP32 ONNX + INT8 quantized ONNX (~12 MB) + tokenizer.json
+# 2. Export split KV-cache ONNX (prefill + decode, FP32 + INT8) + meta.json + tokenizer.json
 python src/export_onnx.py \
   --checkpoint ckpt.pt \
   --onnx-out export/model.onnx \
   --tokenizer-out export/tokenizer.json \
+  --with-kv-cache \
   --quantize-int8
+
+# 3. (Optional) Pre-bake a deduplicated JSON dialogue bank
+python src/bake.py --model-dir export --types npc,item,lore --count 10 --best-of 3 --out export/baked_bank.json
 ```
 
 Deliverables in `export/`:
-- `export/model_int8.onnx` (~12 MB, ready for `onnxruntime-web`, Unity Sentis, or Godot)
-- `export/tokenizer.json`
+- `export/prefill_int8.onnx` + `export/decode_int8.onnx` (auto-detected by `runtime/js/localnpc.js` and `src/bake.py`)
+- `export/meta.json` + `export/tokenizer.json`
+- `export/eval_report.json`

@@ -42,6 +42,29 @@ class GPT(nn.Module):
         elif isinstance(module, nn.Embedding):
             torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
 
+    def resize_token_embeddings(self, new_vocab_size: int) -> None:
+        """Expand (or keep) token embedding + tied lm_head while preserving existing weights."""
+        old_vocab_size, d_model = self.token_embedding.weight.shape
+        if new_vocab_size == old_vocab_size:
+            return
+        if new_vocab_size < old_vocab_size:
+            raise ValueError(
+                f"Cannot shrink vocab from {old_vocab_size} to {new_vocab_size}"
+            )
+        device = self.token_embedding.weight.device
+        dtype = self.token_embedding.weight.dtype
+        new_emb = nn.Embedding(new_vocab_size, d_model, device=device, dtype=dtype)
+        new_head = nn.Linear(d_model, new_vocab_size, bias=False, device=device, dtype=dtype)
+        with torch.no_grad():
+            new_emb.weight[:old_vocab_size].copy_(self.token_embedding.weight)
+            mean_vec = self.token_embedding.weight.mean(dim=0, keepdim=True)
+            noise = torch.randn((new_vocab_size - old_vocab_size, d_model), device=device, dtype=dtype) * 0.01
+            new_emb.weight[old_vocab_size:].copy_(mean_vec + noise)
+        new_head.weight = new_emb.weight
+        self.token_embedding = new_emb
+        self.lm_head = new_head
+        self.cfg.vocab_size = new_vocab_size
+
     def forward(
         self,
         idx: torch.Tensor,

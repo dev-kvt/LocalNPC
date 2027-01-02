@@ -9,6 +9,9 @@ from urllib.request import urlopen
 
 _WS_RE = re.compile(r"[ \t]+")
 _NL_RE = re.compile(r"\n{3,}")
+_TAG_RE = re.compile(r"<\|[a-zA-Z0-9_:-]+\|>")
+_LEADING_TAGS_RE = re.compile(r"^\s*((?:<\|[a-zA-Z0-9_:-]+\|>\s*)+)")
+_TAG_ORDER = ("type", "genre", "role", "mood", "tone")
 
 OPEN5E_ENDPOINTS = (
     ("monsters", "https://api.open5e.com/v1/monsters/?limit=100"),
@@ -31,9 +34,32 @@ _DRY_RUN_SAMPLES = {
         "Bag of Holding (Wondrous item, uncommon): This bag has an interior space considerably larger than its outside dimensions, roughly 2 feet in diameter at the mouth and 4 feet deep.",
     ],
     "synthetic": [
-        {"type": "npc", "mood": "grumpy", "text": "Iron's scarce enough without you waving that rusted blade in my shop."},
-        {"type": "item", "mood": "cursed", "text": "Ashen Ring of Debt: Warm to the touch. Grants +2 strength, but merchants charge you double."},
-        {"type": "lore", "mood": "mysterious", "text": "The lighthouse at Blackwater has burned green since the night the third fleet vanished."},
+        {
+            "type": "npc",
+            "genre": "fantasy",
+            "role": "blacksmith",
+            "mood": "grumpy",
+            "text": "Iron's scarce enough without you waving that rusted {ITEM} in my shop, {PLAYER}.",
+        },
+        {
+            "type": "npc",
+            "genre": "scifi",
+            "role": "merchant",
+            "mood": "friendly",
+            "text": "Welcome to {CITY}, {PLAYER}. Fresh power cells today, only {GOLD} credits a crate.",
+        },
+        {
+            "type": "item",
+            "genre": "fantasy",
+            "mood": "cursed",
+            "text": "{ITEM}: Warm to the touch. Grants {STAT}, but merchants in {CITY} charge you double.",
+        },
+        {
+            "type": "lore",
+            "genre": "horror",
+            "mood": "mysterious",
+            "text": "The beacon above {CITY} has burned green since the night the third fleet vanished.",
+        },
     ],
 }
 
@@ -267,6 +293,32 @@ def fetch_srd(char_budget: int, dry_run: bool) -> list[str]:
     return docs
 
 
+def format_record_tags(rec: dict) -> str:
+    """Build canonical ordered control tags from a structured JSONL record."""
+    tags: list[str] = []
+    for key in _TAG_ORDER:
+        raw = rec.get(key)
+        if raw is None:
+            continue
+        val = str(raw).strip().lower().replace(" ", "_")
+        if not val:
+            continue
+        tags.append(f"<|{key}:{val}|>")
+    if not tags:
+        tags.append("<|type:lore|>")
+    return " ".join(tags)
+
+
+def preserve_or_default_tags(doc: str, default_tags: str = "<|type:lore|>") -> str:
+    """Keep a document's original leading tags during Stage 2 replay."""
+    cleaned = clean_text(doc)
+    if not cleaned:
+        return ""
+    if _LEADING_TAGS_RE.match(cleaned):
+        return cleaned if "<|end|>" in cleaned else f"{cleaned} <|end|>"
+    return format_doc(cleaned, default_tags)
+
+
 def load_synthetic_jsonl(path: Path | None, dry_run: bool) -> list[str]:
     records: list[dict] = []
     if path and path.is_file():
@@ -280,14 +332,10 @@ def load_synthetic_jsonl(path: Path | None, dry_run: bool) -> list[str]:
 
     docs: list[str] = []
     for rec in records:
-        rtype = str(rec.get("type", "lore")).strip().lower()
-        mood = str(rec.get("mood", "")).strip().lower()
         text = str(rec.get("text", "")).strip()
         if not text:
             continue
-        tags = f"<|type:{rtype}|>"
-        if mood:
-            tags = f"{tags} <|mood:{mood}|>"
+        tags = format_record_tags(rec)
         doc = format_doc(text, tags)
         if doc:
             docs.append(doc)
@@ -357,12 +405,13 @@ def main():
     stage1_docs = tinystories + light + srd + s1_syn
     rng.shuffle(stage1_docs)
 
-    # Stage 2: 80% synthetic + 20% Stage 1 replay wrapped in <|type:lore|> ... <|end|>
+    # Stage 2: 80% synthetic + 20% Stage 1 replay preserving original leading tags.
     s2_syn = _repeat_to_budget(synthetic, int(s2_budget * 0.80), rng)
-    replay_pool: list[str] = []
-    for doc in tinystories + light + srd:
-        body = re.sub(r"^(<\|[a-zA-Z0-9_:-]+\|>\s*)+", "", doc).strip()
-        replay_pool.append(format_doc(body, "<|type:lore|>"))
+    replay_pool = [
+        preserve_or_default_tags(doc, "<|type:lore|>")
+        for doc in tinystories + light + srd
+    ]
+    replay_pool = [doc for doc in replay_pool if doc]
     s2_replay = _take_until_budget(replay_pool, int(s2_budget * 0.20))
     stage2_docs = s2_syn + s2_replay
     rng.shuffle(stage2_docs)
@@ -371,11 +420,15 @@ def main():
     stage1_path = args.out_dir / "stage1_foundation.txt"
     stage2_path = args.out_dir / "stage2_tagged_game.txt"
 
-    stage1_path.write_text("\n\n".join(stage1_docs) + "\n", encoding="utf-8")
-    stage2_path.write_text("\n\n".join(stage2_docs) + "\n", encoding="utf-8")
+    s1_text = "\n\n".join(stage1_docs) + "\n"
+    s2_text = "\n\n".join(stage2_docs) + "\n"
+    stage1_path.write_text(s1_text, encoding="utf-8")
+    stage2_path.write_text(s2_text, encoding="utf-8")
 
     _print_stats("Stage 1", stage1_path, stage1_docs)
     _print_stats("Stage 2", stage2_path, stage2_docs)
+    all_tags = sorted(set(_TAG_RE.findall(s1_text)) | set(_TAG_RE.findall(s2_text)))
+    print(f"Discovered {len(all_tags)} control tags: {', '.join(all_tags)}")
 
 
 if __name__ == "__main__":

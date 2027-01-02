@@ -101,6 +101,12 @@ const engine = {
   moodOverride: "auto",
   temp: 0.65,
   topK: 30,
+  repPenalty: 1.15,
+  bestOf: 1,
+  seed: "",
+  prefix: "",
+  boostWords: "",
+  banWords: "",
 };
 
 const game = {
@@ -130,12 +136,21 @@ const dom = {
   tempVal: document.getElementById("temp-val"),
   topkSlider: document.getElementById("topk-slider"),
   topkVal: document.getElementById("topk-val"),
+  repSlider: document.getElementById("rep-slider"),
+  repVal: document.getElementById("rep-val"),
+  bestofSlider: document.getElementById("bestof-slider"),
+  bestofVal: document.getElementById("bestof-val"),
+  seedInput: document.getElementById("seed-input"),
+  prefixInput: document.getElementById("prefix-input"),
+  boostInput: document.getElementById("boost-input"),
+  banInput: document.getElementById("ban-input"),
   telPrompt: document.getElementById("tel-prompt"),
   telSpeed: document.getElementById("tel-speed"),
   telTokens: document.getElementById("tel-tokens"),
   telLatency: document.getElementById("tel-latency"),
   telStop: document.getElementById("tel-stop"),
   telLoad: document.getElementById("tel-load"),
+  telScore: document.getElementById("tel-score"),
   tokenStream: document.getElementById("token-stream"),
   streamCount: document.getElementById("stream-count"),
   dlg: document.getElementById("overlay-dialogue"),
@@ -234,7 +249,8 @@ async function interactWithEntity(entity) {
   game.path = [];
   const mood = getEffectiveMood(entity);
   const textEl = getTargetTextElement(entity, mood);
-  const prompt = `<|type:${entity.type}|> <|mood:${mood}|>`;
+  const prefix = engine.prefix.trim();
+  const prompt = `<|type:${entity.type}|> <|mood:${mood}|>${prefix ? ` ${prefix}` : ""}`;
 
   if (entity.id === "loot-chest") {
     game.chestOpenUntil = performance.now() + 2600;
@@ -242,6 +258,7 @@ async function interactWithEntity(entity) {
   }
 
   dom.telPrompt.textContent = prompt;
+  dom.telScore.textContent = engine.bestOf > 1 ? `0/${engine.bestOf}` : "--";
   dom.tokenStream.innerHTML = "";
   dom.streamCount.textContent = "0 tok";
 
@@ -259,14 +276,23 @@ async function interactWithEntity(entity) {
   const token = ++engine.runToken;
   engine.generating = true;
   setEngineStatus("GENERATING", "busy");
+  if (engine.bestOf > 1) {
+    textEl.textContent = `Scoring ${engine.bestOf} candidates...`;
+  }
 
   const t0 = performance.now();
   try {
     const result = await engine.npc.generate({
       type: entity.type,
       mood,
+      prefix,
       temperature: engine.temp,
       topK: engine.topK,
+      repetitionPenalty: engine.repPenalty,
+      bestOf: engine.bestOf,
+      seed: engine.seed.trim() || null,
+      boostWords: engine.boostWords,
+      banWords: engine.banWords,
       maxNewTokens: MAX_NEW_TOKENS,
       contextWindow: CONTEXT_WINDOW,
       signal: abortController.signal,
@@ -285,10 +311,13 @@ async function interactWithEntity(entity) {
     });
 
     if (engine.runToken !== token) return;
+    textEl.textContent = result.text;
     dom.telSpeed.textContent = `${result.msPerTok.toFixed(1)} ms/tok`;
     dom.telTokens.textContent = String(result.tokens.length);
     dom.telLatency.textContent = `${result.elapsedMs.toFixed(0)} ms`;
     dom.telStop.textContent = result.stopped ? "END" : "MAX";
+    const seedLabel = result.seed != null ? `#${result.seed % 10000}` : "rnd";
+    dom.telScore.textContent = `${result.score.toFixed(1)} (${seedLabel})`;
   } catch (err) {
     console.error("Inference error:", err);
     textEl.textContent = `Error: ${err.message}`;
@@ -1055,6 +1084,32 @@ function bindInputs() {
   dom.topkSlider.addEventListener("input", (e) => {
     engine.topK = parseInt(e.target.value, 10);
     dom.topkVal.textContent = String(engine.topK);
+  });
+
+  dom.repSlider.addEventListener("input", (e) => {
+    engine.repPenalty = parseFloat(e.target.value);
+    dom.repVal.textContent = engine.repPenalty.toFixed(2);
+  });
+
+  dom.bestofSlider.addEventListener("input", (e) => {
+    engine.bestOf = parseInt(e.target.value, 10);
+    dom.bestofVal.textContent = String(engine.bestOf);
+  });
+
+  dom.seedInput.addEventListener("input", (e) => {
+    engine.seed = e.target.value;
+  });
+
+  dom.prefixInput.addEventListener("input", (e) => {
+    engine.prefix = e.target.value;
+  });
+
+  dom.boostInput.addEventListener("input", (e) => {
+    engine.boostWords = e.target.value;
+  });
+
+  dom.banInput.addEventListener("input", (e) => {
+    engine.banWords = e.target.value;
   });
 
   dom.dlgReroll.addEventListener("click", () => game.activeEntity && interactWithEntity(game.activeEntity));

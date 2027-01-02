@@ -17,6 +17,7 @@ from src.tokenizer import BPETokenizer
 
 
 _TAG_RE = re.compile(r"<\|[a-zA-Z0-9_:-]+\|>")
+_LEADING_TAGS_RE = re.compile(r"^\s*(?:<\|[a-zA-Z0-9_:-]+\|>\s*)+")
 
 
 def get_device() -> str:
@@ -59,9 +60,61 @@ def build_optimizer(
     return torch.optim.AdamW(param_groups, lr=lr, betas=(0.9, 0.95))
 
 
-def split_documents(
-    text: str, tokenizer: BPETokenizer, seed: int = 42
+def encode_docs_with_mask(
+    docs: list[str],
+    sep: str,
+    tokenizer: BPETokenizer,
+    mask_prompt: bool = False,
 ) -> tuple[list[int], list[int]]:
+    """Encode documents into flat token_ids and aligned labels (-100 on leading prompt tags when enabled)."""
+    if not mask_prompt:
+        ids = tokenizer.encode(sep.join(docs))
+        return ids, ids
+
+    sep_ids = tokenizer.encode(sep) if sep else []
+    token_ids: list[int] = []
+    labels: list[int] = []
+    for i, doc in enumerate(docs):
+        if i > 0 and sep_ids:
+            token_ids.extend(sep_ids)
+            labels.extend([-100] * len(sep_ids))
+        match = _LEADING_TAGS_RE.match(doc)
+        if match:
+            prefix = match.group(0)
+            body = doc[len(prefix) :]
+            # Keep <|end|> in the body even if a doc was somehow only tags.
+            if body:
+                prefix_ids = tokenizer.encode(prefix)
+                body_ids = tokenizer.encode(body)
+                token_ids.extend(prefix_ids)
+                labels.extend([-100] * len(prefix_ids))
+                token_ids.extend(body_ids)
+                labels.extend(body_ids)
+                continue
+        doc_ids = tokenizer.encode(doc)
+        token_ids.extend(doc_ids)
+        labels.extend(doc_ids)
+    return token_ids, labels
+
+
+def split_documents(
+    text: str,
+    tokenizer: BPETokenizer,
+    seed: int = 42,
+    mask_prompt: bool = False,
+) -> tuple[list[int], list[int]]:
+    train_ids, val_ids, _, _ = split_documents_with_labels(
+        text, tokenizer, seed=seed, mask_prompt=mask_prompt
+    )
+    return train_ids, val_ids
+
+
+def split_documents_with_labels(
+    text: str,
+    tokenizer: BPETokenizer,
+    seed: int = 42,
+    mask_prompt: bool = False,
+) -> tuple[list[int], list[int], list[int], list[int]]:
     if "<|end|>" in text:
         docs = [doc + "<|end|>" for doc in text.split("<|end|>") if doc.strip()]
         sep = "\n"
@@ -72,13 +125,17 @@ def split_documents(
     if len(docs) >= 2:
         random.Random(seed).shuffle(docs)
         split_idx = max(1, min(len(docs) - 1, int(0.9 * len(docs))))
-        train_ids = tokenizer.encode(sep.join(docs[:split_idx]))
-        val_ids = tokenizer.encode(sep.join(docs[split_idx:]))
-        return train_ids, val_ids
+        train_ids, train_labels = encode_docs_with_mask(
+            docs[:split_idx], sep, tokenizer, mask_prompt=mask_prompt
+        )
+        val_ids, val_labels = encode_docs_with_mask(
+            docs[split_idx:], sep, tokenizer, mask_prompt=mask_prompt
+        )
+        return train_ids, val_ids, train_labels, val_labels
 
-    ids = tokenizer.encode(text)
+    ids, labels = encode_docs_with_mask([text], "", tokenizer, mask_prompt=mask_prompt)
     n = int(0.9 * len(ids))
-    return ids[:n], ids[n:]
+    return ids[:n], ids[n:], labels[:n], labels[n:]
 
 
 def collect_special_tokens(
@@ -144,6 +201,20 @@ def train(args: argparse.Namespace | None = None):
         tokenizer = BPETokenizer.from_dict(ckpt["tokenizer"])
         model = GPT(cfg).to(device)
         model.load_state_dict(ckpt["model"])
+
+        if args.finetune and (args.special_tokens or args.auto_special_tokens):
+            requested_specials = collect_special_tokens(
+                text, args.special_tokens, args.auto_special_tokens
+            )
+            added = tokenizer.add_special_tokens(requested_specials)
+            if added:
+                model.resize_token_embeddings(tokenizer.vocab_size)
+                cfg = model.cfg
+                print(
+                    f"Added {len(added)} new atomic special tokens "
+                    f"(vocab_size -> {tokenizer.vocab_size}): {added}"
+                )
+
         optimizer = build_optimizer(model, lr=args.max_lr, weight_decay=0.1)
         if not args.finetune:
             if "optimizer" in ckpt:
@@ -169,15 +240,19 @@ def train(args: argparse.Namespace | None = None):
         model = GPT(cfg).to(device)
         optimizer = build_optimizer(model, lr=args.max_lr, weight_decay=0.1)
 
-    train_ids, val_ids = split_documents(text, tokenizer, seed=42)
+    train_ids, val_ids, train_labels, val_labels = split_documents_with_labels(
+        text, tokenizer, seed=42, mask_prompt=args.mask_prompt
+    )
     total_tokens = len(train_ids) + len(val_ids)
+    masked_count = sum(1 for lbl in train_labels if lbl == -100) if args.mask_prompt else 0
+    mask_note = f", masked_prompt_tokens={masked_count:,}" if args.mask_prompt else ""
     print(
         f"Encoded {len(text):,} chars -> {total_tokens:,} tokens "
         f"(train={len(train_ids):,}, val={len(val_ids):,}, "
-        f"{len(text) / max(1, total_tokens):.2f}x compression) on {device}"
+        f"{len(text) / max(1, total_tokens):.2f}x compression{mask_note}) on {device}"
     )
-    train_ds = TextDataset(train_ids, context_len=cfg.context_len)
-    val_ds = TextDataset(val_ids, context_len=cfg.context_len)
+    train_ds = TextDataset(train_ids, context_len=cfg.context_len, labels=train_labels)
+    val_ds = TextDataset(val_ids, context_len=cfg.context_len, labels=val_labels)
 
     use_amp = device == "cuda"
     amp_dtype = (
@@ -268,6 +343,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--auto-special-tokens",
         action="store_true",
         help="Auto-detect <|...|> control tags in the training text.",
+    )
+    parser.add_argument(
+        "--mask-prompt",
+        action="store_true",
+        help="Completion-only loss: mask leading <|...|> prompt tag tokens with -100.",
     )
     return parser.parse_args(argv)
 

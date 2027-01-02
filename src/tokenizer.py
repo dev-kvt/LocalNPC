@@ -80,6 +80,36 @@ class BPETokenizer:
     def token_to_id(self, token: str) -> int | None:
         return self.special_tokens.get(token)
 
+    def _rebuild_special_regex(self) -> None:
+        self._special_re = (
+            re.compile(
+                "("
+                + "|".join(
+                    re.escape(tok)
+                    for tok in sorted(self.special_tokens, key=len, reverse=True)
+                )
+                + ")"
+            )
+            if self.special_tokens
+            else None
+        )
+
+    def add_special_tokens(self, tokens: list[str]) -> list[str]:
+        """Append new atomic special tokens while keeping all existing token IDs stable."""
+        added: list[str] = []
+        next_id = self.vocab_size
+        for token in tokens:
+            if not token or token in self.special_tokens:
+                continue
+            self.special_tokens[token] = next_id
+            self.id_to_special[next_id] = token
+            added.append(token)
+            next_id += 1
+        if added:
+            self.vocab_size = next_id
+            self._rebuild_special_regex()
+        return added
+
     @classmethod
     def train(
         cls,

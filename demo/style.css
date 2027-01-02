@@ -438,6 +438,59 @@ body {
   color: var(--text);
 }
 
+.steering-summary {
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.steering-summary::after {
+  content: "+";
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.steering-details[open] .steering-summary::after {
+  content: "−";
+}
+
+.steering-details .field-row:first-of-type {
+  margin-top: 6px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 11px;
+  margin-top: 6px;
+}
+
+.field-row label {
+  color: var(--muted);
+  min-width: 48px;
+}
+
+.field-row input[type="text"] {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 7px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.field-row input[type="text"]:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .tel-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
